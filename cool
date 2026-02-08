@@ -1,0 +1,389 @@
+// ==UserScript==
+// @name         New Userscript
+// @namespace    http://tampermonkey.net/
+// @version      2026-02-08
+// @description  try to take over the world!
+// @author       You
+// @match        https://neal.fun/infinite-craft/
+// @icon         https://www.google.com/s2/favicons?sz=64&domain=neal.fun
+// @grant        none
+// ==/UserScript==
+
+let lastClearButtonClick = 0;
+const CLEAR_BUTTON_DELAY = 2000; // Clear every 2 seconds
+const COMBINE_DELAY = 350; // Very fast - 150ms between combinations
+
+// Instant drag - no animation
+function simulateDragAndDrop(element, targetX, targetY) {
+    function triggerMouseEvent(target, eventType, clientX, clientY) {
+        const event = new MouseEvent(eventType, {
+            bubbles: true,
+            cancelable: true,
+            clientX,
+            clientY,
+            view: window,
+            buttons: eventType === 'mousemove' ? 1 : 0
+        });
+        target.dispatchEvent(event);
+    }
+
+    const rect = element.getBoundingClientRect();
+    const startX = rect.x + rect.width / 2;
+    const startY = rect.y + rect.height / 2;
+
+    // Fire events with proper sequence
+    triggerMouseEvent(element, "mousedown", startX, startY);
+    triggerMouseEvent(document, "mousemove", targetX, targetY);
+
+    // Fire mouseup on the element at the target location
+    const targetElement = document.elementFromPoint(targetX, targetY);
+    if (targetElement) {
+        triggerMouseEvent(targetElement, "mouseup", targetX, targetY);
+    } else {
+        triggerMouseEvent(document, "mouseup", targetX, targetY);
+    }
+}
+
+function saveProcessedPairs(processedPairs) {
+    localStorage.setItem("processedPairs", JSON.stringify([...processedPairs]));
+}
+
+// NEW: Function to auto-click "Yes" on the confirmation dialog
+function autoConfirmClear() {
+    setTimeout(() => {
+        const confirmButtons = document.querySelectorAll('button');
+        for (const button of confirmButtons) {
+            if (button.textContent.toLowerCase().includes('yes') ||
+                button.textContent.toLowerCase().includes('clear') ||
+                button.textContent.toLowerCase().includes('confirm')) {
+                button.click();
+                break;
+            }
+        }
+    }, 50); // Very fast confirmation
+}
+
+async function clickClearButtonNonBlocking() {
+    const clearBtn = document.querySelector(".clear");
+    if (clearBtn) {
+        const now = Date.now();
+        if (now - lastClearButtonClick < CLEAR_BUTTON_DELAY) {
+            return;
+        }
+
+        lastClearButtonClick = now;
+        clearBtn.click();
+        autoConfirmClear();
+        console.log("🧹 Canvas cleared");
+    }
+}
+
+// Super fast combination
+async function processCombination(firstItem, secondItem) {
+    // Get the actual game container instead of window
+    const container = document.querySelector('.container') || document.querySelector('.items') || document.body;
+    const containerRect = container.getBoundingClientRect();
+    const centerX = containerRect.left + containerRect.width / 2;
+    const centerY = containerRect.top + containerRect.height / 2;
+
+    // Drag first item to center
+    simulateDragAndDrop(firstItem, centerX, centerY);
+    await new Promise(resolve => setTimeout(resolve, 100));
+
+    // Drag second item to SAME spot as first
+    simulateDragAndDrop(secondItem, centerX, centerY);
+
+    // Wait for server to respond with combination result
+    await new Promise(resolve => setTimeout(resolve, 200));
+}
+
+// Get fresh items from sidebar each time
+function getAvailableItems() {
+    let items = document.querySelectorAll('.sidebar .item');
+    if (items.length === 0) items = document.querySelectorAll('.item');
+    return Array.from(items);
+}
+
+// Shuffle array randomly
+function shuffleArray(array) {
+    const shuffled = [...array];
+    for (let i = shuffled.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+    }
+    return shuffled;
+}
+
+async function processOneItemWithAll(processedPairs) {
+    const items = getAvailableItems();
+
+    if (items.length < 2) {
+        console.log("⚠️ Not enough items to combine");
+        await new Promise(resolve => setTimeout(resolve, 2000));
+        return;
+    }
+
+    // Shuffle items to get random order
+    const shuffledItems = shuffleArray(items);
+
+    // Pick the first item (random because array is shuffled)
+    const mainItem = shuffledItems[0];
+    const mainItemName = mainItem.querySelector('.item-text')?.textContent.trim() ||
+                         mainItem.textContent.trim() || 'Unknown';
+
+    console.log(`🎯 Selected: ${mainItemName} - will combine with ${shuffledItems.length - 1} items`);
+
+    // Combine main item with ALL other items
+    for (let i = 1; i < shuffledItems.length; i++) {
+        // Get fresh item references
+        const currentItems = getAvailableItems();
+        if (currentItems.length < 2) break;
+
+        // Find the main item again (in case DOM changed)
+        const freshMainItem = currentItems.find(item => {
+            const name = item.querySelector('.item-text')?.textContent.trim() || item.textContent.trim();
+            return name === mainItemName;
+        });
+
+        if (!freshMainItem) {
+            console.log(`⚠️ Main item ${mainItemName} disappeared, picking new one`);
+            break;
+        }
+
+        const otherItem = shuffledItems[i];
+        const otherItemName = otherItem.querySelector('.item-text')?.textContent.trim() ||
+                              otherItem.textContent.trim() || `item${i}`;
+
+        const pairKey = `${mainItemName}|${otherItemName}`;
+
+        if (!processedPairs.has(pairKey)) {
+            processedPairs.add(pairKey);
+            saveProcessedPairs(processedPairs);
+
+            console.log(`⚡ ${mainItemName} + ${otherItemName}`);
+            await processCombination(freshMainItem, otherItem);
+        }
+    }
+
+    console.log(`✅ Finished all combinations with ${mainItemName}`);
+}
+
+async function Run() {
+    const processedPairs = new Set(JSON.parse(localStorage.getItem("processedPairs") || "[]"));
+
+    console.log("🚀 RAPID AUTO-CRAFTER STARTING...");
+    console.log(`Already processed ${processedPairs.size} combinations.`);
+
+    let roundCount = 0;
+
+    // Run continuously and FAST
+    while (true) {
+        roundCount++;
+        console.log(`\n🔄 === ROUND ${roundCount} ===`);
+
+        // Process one random item with everything
+        await processOneItemWithAll(processedPairs);
+
+        // Clear canvas frequently
+        await clickClearButtonNonBlocking();
+
+        // Tiny delay before next round
+        await new Promise(resolve => setTimeout(resolve, 100));
+    }
+}
+
+Run().catch((error) => console.error("An error occurred during the Run:", error));// ==UserScript==
+// @name         New Userscript
+// @namespace    http://tampermonkey.net/
+// @version      2026-02-08
+// @description  try to take over the world!
+// @author       You
+// @match        https://neal.fun/infinite-craft/
+// @icon         https://www.google.com/s2/favicons?sz=64&domain=neal.fun
+// @grant        none
+// ==/UserScript==
+
+let lastClearButtonClick = 0;
+const CLEAR_BUTTON_DELAY = 2000; // Clear every 2 seconds
+const COMBINE_DELAY = 350; // Very fast - 150ms between combinations
+
+// Instant drag - no animation
+function simulateDragAndDrop(element, targetX, targetY) {
+    function triggerMouseEvent(target, eventType, clientX, clientY) {
+        const event = new MouseEvent(eventType, {
+            bubbles: true,
+            cancelable: true,
+            clientX,
+            clientY,
+            view: window,
+            buttons: eventType === 'mousemove' ? 1 : 0
+        });
+        target.dispatchEvent(event);
+    }
+
+    const rect = element.getBoundingClientRect();
+    const startX = rect.x + rect.width / 2;
+    const startY = rect.y + rect.height / 2;
+
+    // Fire events with proper sequence
+    triggerMouseEvent(element, "mousedown", startX, startY);
+    triggerMouseEvent(document, "mousemove", targetX, targetY);
+
+    // Fire mouseup on the element at the target location
+    const targetElement = document.elementFromPoint(targetX, targetY);
+    if (targetElement) {
+        triggerMouseEvent(targetElement, "mouseup", targetX, targetY);
+    } else {
+        triggerMouseEvent(document, "mouseup", targetX, targetY);
+    }
+}
+
+function saveProcessedPairs(processedPairs) {
+    localStorage.setItem("processedPairs", JSON.stringify([...processedPairs]));
+}
+
+// NEW: Function to auto-click "Yes" on the confirmation dialog
+function autoConfirmClear() {
+    setTimeout(() => {
+        const confirmButtons = document.querySelectorAll('button');
+        for (const button of confirmButtons) {
+            if (button.textContent.toLowerCase().includes('yes') ||
+                button.textContent.toLowerCase().includes('clear') ||
+                button.textContent.toLowerCase().includes('confirm')) {
+                button.click();
+                break;
+            }
+        }
+    }, 50); // Very fast confirmation
+}
+
+async function clickClearButtonNonBlocking() {
+    const clearBtn = document.querySelector(".clear");
+    if (clearBtn) {
+        const now = Date.now();
+        if (now - lastClearButtonClick < CLEAR_BUTTON_DELAY) {
+            return;
+        }
+
+        lastClearButtonClick = now;
+        clearBtn.click();
+        autoConfirmClear();
+        console.log("🧹 Canvas cleared");
+    }
+}
+
+// Super fast combination
+async function processCombination(firstItem, secondItem) {
+    // Get the actual game container instead of window
+    const container = document.querySelector('.container') || document.querySelector('.items') || document.body;
+    const containerRect = container.getBoundingClientRect();
+    const centerX = containerRect.left + containerRect.width / 2;
+    const centerY = containerRect.top + containerRect.height / 2;
+
+    // Drag first item to center
+    simulateDragAndDrop(firstItem, centerX, centerY);
+    await new Promise(resolve => setTimeout(resolve, 100));
+
+    // Drag second item to SAME spot as first
+    simulateDragAndDrop(secondItem, centerX, centerY);
+
+    // Wait for server to respond with combination result
+    await new Promise(resolve => setTimeout(resolve, 200));
+}
+
+// Get fresh items from sidebar each time
+function getAvailableItems() {
+    let items = document.querySelectorAll('.sidebar .item');
+    if (items.length === 0) items = document.querySelectorAll('.item');
+    return Array.from(items);
+}
+
+// Shuffle array randomly
+function shuffleArray(array) {
+    const shuffled = [...array];
+    for (let i = shuffled.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+    }
+    return shuffled;
+}
+
+async function processOneItemWithAll(processedPairs) {
+    const items = getAvailableItems();
+
+    if (items.length < 2) {
+        console.log("⚠️ Not enough items to combine");
+        await new Promise(resolve => setTimeout(resolve, 2000));
+        return;
+    }
+
+    // Shuffle items to get random order
+    const shuffledItems = shuffleArray(items);
+
+    // Pick the first item (random because array is shuffled)
+    const mainItem = shuffledItems[0];
+    const mainItemName = mainItem.querySelector('.item-text')?.textContent.trim() ||
+                         mainItem.textContent.trim() || 'Unknown';
+
+    console.log(`🎯 Selected: ${mainItemName} - will combine with ${shuffledItems.length - 1} items`);
+
+    // Combine main item with ALL other items
+    for (let i = 1; i < shuffledItems.length; i++) {
+        // Get fresh item references
+        const currentItems = getAvailableItems();
+        if (currentItems.length < 2) break;
+
+        // Find the main item again (in case DOM changed)
+        const freshMainItem = currentItems.find(item => {
+            const name = item.querySelector('.item-text')?.textContent.trim() || item.textContent.trim();
+            return name === mainItemName;
+        });
+
+        if (!freshMainItem) {
+            console.log(`⚠️ Main item ${mainItemName} disappeared, picking new one`);
+            break;
+        }
+
+        const otherItem = shuffledItems[i];
+        const otherItemName = otherItem.querySelector('.item-text')?.textContent.trim() ||
+                              otherItem.textContent.trim() || `item${i}`;
+
+        const pairKey = `${mainItemName}|${otherItemName}`;
+
+        if (!processedPairs.has(pairKey)) {
+            processedPairs.add(pairKey);
+            saveProcessedPairs(processedPairs);
+
+            console.log(`⚡ ${mainItemName} + ${otherItemName}`);
+            await processCombination(freshMainItem, otherItem);
+        }
+    }
+
+    console.log(`✅ Finished all combinations with ${mainItemName}`);
+}
+
+async function Run() {
+    const processedPairs = new Set(JSON.parse(localStorage.getItem("processedPairs") || "[]"));
+
+    console.log("🚀 RAPID AUTO-CRAFTER STARTING...");
+    console.log(`Already processed ${processedPairs.size} combinations.`);
+
+    let roundCount = 0;
+
+    // Run continuously and FAST
+    while (true) {
+        roundCount++;
+        console.log(`\n🔄 === ROUND ${roundCount} ===`);
+
+        // Process one random item with everything
+        await processOneItemWithAll(processedPairs);
+
+        // Clear canvas frequently
+        await clickClearButtonNonBlocking();
+
+        // Tiny delay before next round
+        await new Promise(resolve => setTimeout(resolve, 100));
+    }
+}
+
+Run().catch((error) => console.error("An error occurred during the Run:", error));
